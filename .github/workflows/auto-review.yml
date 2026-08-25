@@ -26,7 +26,7 @@ jobs:
       - name: Run tests
         id: tests
         run: |
-          python -m pytest test_app.py -v --tb=short 2>&1 | tee test_output.txt
+          python -m unittest discover -v -p "test_*.py" 2>&1 | tee test_output.txt
           if [ ${PIPESTATUS[0]} -eq 0 ]; then
             echo "tests_passed=true" >> $GITHUB_OUTPUT
           else
@@ -45,9 +45,10 @@ jobs:
           # Check for common issues
           ISSUES=""
           
-          # Check for off-by-one errors (range usage)
-          if grep -E "range\([0-9]+,\s*[a-z]+\)" changes.diff | grep -v "n+1\|n + 1"; then
-            ISSUES="${ISSUES}- Potential off-by-one error: range() might be missing +1\n"
+          # Check for off-by-one errors (range usage without +1)
+          # Pattern: range(1, n) instead of range(1, n+1)
+          if grep -E "range\([0-9]+,\s*[a-z]+\)" changes.diff | grep -v "n+1\|n + 1\|num+1\|num + 1"; then
+            ISSUES="${ISSUES}- ⚠️ **Off-by-one error detected**: range() usage may be missing +1\n"
           fi
           
           # Check for deleted null checks
@@ -58,6 +59,11 @@ jobs:
           # Check for removed error handling
           if grep -E "^-.*raise|^-.+except" changes.diff; then
             ISSUES="${ISSUES}- Error handling removed\n"
+          fi
+          
+          # Check for factorial-specific bugs
+          if grep -q "factorial" changes.diff && grep -E "range\([0-9]+,\s*n\)" changes.diff; then
+            ISSUES="${ISSUES}- 🐛 **Factorial off-by-one**: range(1, n) should be range(1, n+1)\n"
           fi
           
           if [ -n "$ISSUES" ]; then
@@ -83,7 +89,9 @@ jobs:
               body += '✅ **Tests:** All tests pass\n\n';
             } else {
               body += '❌ **Tests:** Some tests are failing\n\n';
+              body += '<details><summary>Test output</summary>\n\n';
               body += '```' + fs.readFileSync('test_output.txt', 'utf8') + '```\n\n';
+              body += '</details>\n\n';
             }
             
             if (issuesFound) {
