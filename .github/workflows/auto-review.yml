@@ -1,0 +1,105 @@
+name: Auto Review PR
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  auto-review:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          
+      - name: Run tests
+        id: tests
+        run: |
+          python -m pytest test_app.py -v --tb=short 2>&1 | tee test_output.txt
+          if [ ${PIPESTATUS[0]} -eq 0 ]; then
+            echo "tests_passed=true" >> $GITHUB_OUTPUT
+          else
+            echo "tests_passed=false" >> $GITHUB_OUTPUT
+          fi
+          
+      - name: Analyze changes
+        id: analyze
+        run: |
+          echo "=== Changed files ==="
+          git diff --name-only origin/${{ github.base_ref }}...HEAD
+          
+          echo "=== Diff analysis ==="
+          git diff origin/${{ github.base_ref }}...HEAD > changes.diff
+          
+          # Check for common issues
+          ISSUES=""
+          
+          # Check for off-by-one errors (range usage)
+          if grep -E "range\([0-9]+,\s*[a-z]+\)" changes.diff | grep -v "n+1\|n + 1"; then
+            ISSUES="${ISSUES}- Potential off-by-one error: range() might be missing +1\n"
+          fi
+          
+          # Check for deleted null checks
+          if grep -E "^-.*if.*is None|^-.+if.*== None" changes.diff; then
+            ISSUES="${ISSUES}- Deleted null check detected\n"
+          fi
+          
+          # Check for removed error handling
+          if grep -E "^-.*raise|^-.+except" changes.diff; then
+            ISSUES="${ISSUES}- Error handling removed\n"
+          fi
+          
+          if [ -n "$ISSUES" ]; then
+            echo "issues_found=true" >> $GITHUB_OUTPUT
+            echo -e "$ISSUES" > issues.txt
+          else
+            echo "issues_found=false" >> $GITHUB_OUTPUT
+          fi
+          
+      - name: Post review comment
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            
+            const testsPassed = '${{ steps.tests.outputs.tests_passed }}' === 'true';
+            const issuesFound = '${{ steps.analyze.outputs.issues_found }}' === 'true';
+            
+            let body = '## Automated Code Review\n\n';
+            
+            if (testsPassed) {
+              body += '✅ **Tests:** All tests pass\n\n';
+            } else {
+              body += '❌ **Tests:** Some tests are failing\n\n';
+              body += '```' + fs.readFileSync('test_output.txt', 'utf8') + '```\n\n';
+            }
+            
+            if (issuesFound) {
+              body += '⚠️ **Issues Found:**\n\n';
+              body += fs.readFileSync('issues.txt', 'utf8') + '\n\n';
+            } else {
+              body += '✅ **Code Quality:** No obvious issues detected\n\n';
+            }
+            
+            // Determine review verdict
+            const verdict = testsPassed && !issuesFound ? 'APPROVE' : 'REQUEST_CHANGES';
+            
+            await github.rest.pulls.createReview({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: context.issue.number,
+              body: body,
+              event: verdict
+            });
