@@ -40,14 +40,17 @@ jobs:
           git diff --name-only origin/${{ github.base_ref }}...HEAD
           
           echo "=== Diff analysis ==="
-          git diff origin/${{ github.base_ref }}...HEAD > changes.diff
+          git diff origin/${{ github.base_ref }}...HEAD -- '*.py' > changes.diff
+          # Only the lines this PR ADDS to Python code (drop +++ headers and comments).
+          # Docs/comments that describe a bug must not be flagged as the bug itself.
+          grep -E '^\+' changes.diff | grep -vE '^\+\+\+' | grep -vE '^\+\s*#' > added.diff || true
           
           # Check for common issues
           ISSUES=""
           
           # Check for off-by-one errors (range usage without +1)
           # Pattern: range(1, n) instead of range(1, n+1)
-          if grep -E "range\([0-9]+,\s*[a-z]+\)" changes.diff | grep -v "n+1\|n + 1\|num+1\|num + 1"; then
+          if grep -E "range\([0-9]+,\s*[a-z_]+\)" added.diff | grep -v "n+1\|n + 1\|num+1\|num + 1"; then
             ISSUES="${ISSUES}- ⚠️ **Off-by-one error detected**: range() usage may be missing +1\n"
           fi
           
@@ -62,7 +65,7 @@ jobs:
           fi
           
           # Check for factorial-specific bugs
-          if grep -q "factorial" changes.diff && grep -E "range\([0-9]+,\s*n\)" changes.diff; then
+          if grep -q "factorial" added.diff && grep -E "range\([0-9]+,\s*n\)" added.diff; then
             ISSUES="${ISSUES}- 🐛 **Factorial off-by-one**: range(1, n) should be range(1, n+1)\n"
           fi
           
