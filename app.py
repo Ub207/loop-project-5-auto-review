@@ -1,4 +1,17 @@
-# app.py - Simple calculator
+# app.py - Simple calculator with a planted bug
+# The auto-review system should catch this off-by-one error
+
+def factorial(n):
+    """Calculate factorial - but has an off-by-one bug"""
+    if n < 0:
+        raise ValueError("Factorial not defined for negative numbers")
+    if n == 0:
+        return 1
+    result = 1
+    for i in range(1, n + 1):
+        result *= i
+    return result
+
 
 def fibonacci(n):
     """Return first n Fibonacci numbers"""
